@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Server Simulation</title>
+
+<style>
+body {
+    font-family: Arial;
+    background: #0f172a;
+    color: white;
+    text-align: center;
+}
+
+.controls {
+    margin-bottom: 10px;
+}
+
+.row {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    margin: 5px;
+}
+
+input {
+    width: 120px;
+}
+
+.container {
+    display: flex;
+    justify-content: space-around;
+}
+
+.box {
+    width: 30%;
+    min-height: 150px;
+    border: 2px solid white;
+    border-radius: 10px;
+    padding: 10px;
+}
+
+.request {
+    width: 18px;
+    height: 18px;
+    margin: 3px;
+    border-radius: 50%;
+    display: inline-block;
+}
+
+.incoming { background: #22c55e; }
+.queue { background: #eab308; }
+.server { background: #3b82f6; }
+
+canvas {
+    margin-top: 20px;
+    background: #111827;
+    border-radius: 10px;
+}
+</style>
+</head>
+
+<body>
+
+<h1>🌐 Web Server Simulation</h1>
+
+<div class="controls">
+
+<div class="row">
+    Arrival Rate: <input id="arrival" type="number" step="0.1" value="0.5">
+    Min Service: <input id="minS" type="number" value="800">
+    Max Service: <input id="maxS" type="number" value="2500">
+</div>
+
+<div class="row">
+    Duration (sec): <input id="duration" type="number" value="20">
+    Servers: <input id="servers" type="number" value="3">
+    Max Wait: <input id="maxWait" type="number" value="5000">
+</div>
+
+<div class="row">
+    <button onclick="startSim()">Start</button>
+    <button onclick="stopSim()">Stop</button>
+</div>
+
+</div>
+
+<div class="container">
+    <div class="box"><h3>Incoming</h3><div id="incoming"></div></div>
+    <div class="box"><h3>Queue</h3><div id="queue"></div></div>
+    <div class="box"><h3>Server</h3><div id="server"></div></div>
+</div>
+
+<h3>📈 Queue Over Time</h3>
+<canvas id="chart" width="600" height="200"></canvas>
+
+<h3>📊 Server Load</h3>
+<canvas id="loadChart" width="600" height="200"></canvas>
+
+<div id="report"></div>
+
+<script>
+
+let queue, processed, dropped, totalWait;
+let serversBusy, busyTime, lastTime;
+
+let queueHistory = [];
+let serverHistory = [];
+let timeHistory = [];
+
+let interval, startTime;
+
+function rand(a,b){ return a + Math.random()*(b-a); }
+
+// RESET
+function reset() {
+    queue = [];
+    processed = 0;
+    dropped = 0;
+    totalWait = 0;
+    serversBusy = 0;
+    busyTime = 0;
+    lastTime = Date.now();
+
+    queueHistory = [];
+    serverHistory = [];
+    timeHistory = [];
+
+    document.getElementById("incoming").innerHTML = "";
+    document.getElementById("queue").innerHTML = "";
+    document.getElementById("server").innerHTML = "";
+
+    document.getElementById("report").innerHTML = "";
+}
+
+// GENERATE
+function generate(rate) {
+    if (Math.random() < rate) {
+        let el = document.createElement("div");
+        el.className = "request incoming";
+
+        document.getElementById("incoming").appendChild(el);
+
+        setTimeout(() => {
+            if (!el.parentNode) return;
+
+            el.parentNode.removeChild(el);
+            el.className = "request queue";
+
+            queue.push({ el, t: Date.now() });
+
+            document.getElementById("queue").appendChild(el);
+        }, 300);
+    }
+}
+
+// PROCESS
+function process(minS, maxS, maxServers) {
+
+    let now = Date.now();
+    busyTime += serversBusy * (now - lastTime);
+    lastTime = now;
+
+    while (serversBusy < maxServers && queue.length > 0) {
+
+        let req = queue.shift();
+
+        document.getElementById("queue").removeChild(req.el);
+
+        req.el.className = "request server";
+        document.getElementById("server").appendChild(req.el);
+
+        serversBusy++;
+
+        totalWait += (Date.now() - req.t);
+
+        let service = rand(minS, maxS);
+
+        setTimeout(() => {
+            if (req.el.parentNode)
+                req.el.parentNode.removeChild(req.el);
+
+            serversBusy--;
+            processed++;
+
+        }, service);
+    }
+}
+
+// TIMEOUT
+function timeoutCheck(maxWait) {
+
+    let now = Date.now();
+
+    queue = queue.filter(req => {
+        if (now - req.t > maxWait) {
+            document.getElementById("queue").removeChild(req.el);
+            dropped++;
+            return false;
+        }
+        return true;
+    });
+}
+
+// RECORD
+function record() {
+    queueHistory.push(queue.length);
+    serverHistory.push(serversBusy);
+    timeHistory.push(Date.now() - startTime);
+}
+
+// PRETTY GRAPH
+function drawGraph(canvasId, data) {
+
+    let canvas = document.getElementById(canvasId);
+    let ctx = canvas.getContext("2d");
+
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+
+    if (data.length < 2) return;
+
+    let max = Math.max(...data);
+
+    // grid
+    ctx.strokeStyle = "#374151";
+    for (let i=0;i<5;i++) {
+        let y = (i/5)*canvas.height;
+        ctx.beginPath();
+        ctx.moveTo(0,y);
+        ctx.lineTo(canvas.width,y);
+        ctx.stroke();
+    }
+
+    // line
+    ctx.strokeStyle = "#22c55e";
+    ctx.beginPath();
+
+    data.forEach((val,i)=>{
+        let x = (i/(data.length-1))*canvas.width;
+        let y = canvas.height - (val/max)*canvas.height;
+
+        if (i===0) ctx.moveTo(x,y);
+        else ctx.lineTo(x,y);
+    });
+
+    ctx.stroke();
+}
+
+// REPORT
+function showReport(duration, maxServers) {
+
+    let avgWait = processed ? totalWait/processed/1000 : 0;
+    let throughput = processed/(duration/1000);
+
+    document.getElementById("report").innerHTML =
+    `<h2>📊 Report</h2>
+    Processed: ${processed}<br>
+    Dropped: ${dropped}<br>
+    Avg Wait: ${avgWait.toFixed(2)} s<br>
+    Throughput: ${throughput.toFixed(2)} req/s`;
+}
+
+// SIMULATION
+function startSim() {
+
+    reset();
+
+    const arrival = parseFloat(document.getElementById("arrival").value);
+    const minS = parseInt(document.getElementById("minS").value);
+    const maxS = parseInt(document.getElementById("maxS").value);
+    const duration = parseInt(document.getElementById("duration").value)*1000;
+    const maxServers = parseInt(document.getElementById("servers").value);
+    const maxWait = parseInt(document.getElementById("maxWait").value);
+
+    startTime = Date.now();
+
+    interval = setInterval(()=>{
+
+        generate(arrival);
+        timeoutCheck(maxWait);
+        process(minS,maxS,maxServers);
+        record();
+
+        if (Date.now() - startTime > duration) {
+
+            clearInterval(interval);
+
+            showReport(duration,maxServers);
+
+            drawGraph("chart", queueHistory);
+            drawGraph("loadChart", serverHistory);
+        }
+
+    },200);
+}
+
+function stopSim(){
+    clearInterval(interval);
+}
+
+</script>
+
+</body>
+</html>
